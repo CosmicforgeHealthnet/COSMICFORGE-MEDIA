@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_USER: media, POSTGRES_PASSWORD: media, POSTGRES_DB: media }
+    ports: ["5432:5432"]
+    volumes: [pg:/var/lib/postgresql/data]
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio:/data]
+  minio-init:
+    image: minio/mc:latest
+    depends_on: [minio]
+    entrypoint: >
+      sh -c "sleep 3 && mc alias set local http://minio:9000 minioadmin minioadmin && mc mb -p local/cosmic-media"
+  app:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://media:media@postgres:5432/media
+      R2_ENDPOINT: http://minio:9000
+    ports: ["8080:8080"]
+    depends_on: [postgres, minio-init]
+volumes: { pg: {}, minio: {} }

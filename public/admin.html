@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cosmic Media Admin</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --text:#16181d; --muted:#6b7280; --line:#e5e7eb; --accent:#4f46e5; --danger:#dc2626; --ok:#059669; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --panel:#171a21; --text:#e8eaf0; --muted:#9aa1ad; --line:#272b35; --accent:#818cf8; --danger:#f87171; --ok:#34d399; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--panel); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:16px; margin:0; }
+  nav button { background:none; border:0; color:var(--muted); padding:6px 10px; border-radius:6px; cursor:pointer; font:inherit; }
+  nav button.on { color:var(--text); background:var(--bg); font-weight:600; }
+  main { padding:20px; max-width:1300px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  input, select, textarea { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  button.btn { font:inherit; border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:6px; padding:6px 12px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--danger); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }
+  .thumb { aspect-ratio:4/3; background:var(--bg); display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px; cursor:pointer; }
+  .thumb img { width:100%; height:100%; object-fit:cover; }
+  .meta { padding:8px; font-size:12px; }
+  .meta .n { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .muted { color:var(--muted); }
+  .pill { display:inline-block; padding:1px 6px; border-radius:99px; font-size:11px; border:1px solid var(--line); }
+  .pill.private { color:var(--danger); }
+  .acts { display:flex; gap:4px; padding:0 8px 8px; }
+  .acts button { flex:1; font-size:12px; padding:4px; }
+  code { background:var(--bg); padding:2px 5px; border-radius:4px; font-size:12px; word-break:break-all; }
+  #toast { position:fixed; bottom:20px; right:20px; background:var(--text); color:var(--bg); padding:10px 14px; border-radius:8px; display:none; max-width:420px; z-index:20; }
+  dialog { border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); max-width:720px; width:calc(100% - 32px); }
+  dialog::backdrop { background:rgba(0,0,0,.5); }
+  #login { max-width:380px; margin:12vh auto; }
+  .keybox { padding:10px; border:1px dashed var(--ok); border-radius:8px; margin:8px 0; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:18px; text-align:center; color:var(--muted); }
+  .drop.over { border-color:var(--accent); color:var(--accent); }
+  @media (max-width:600px){ main{padding:12px} header{flex-wrap:wrap} }
+</style>
+</head>
+<body>
+<div id="login" class="card">
+  <h2 style="margin-top:0">Cosmic Media Admin</h2>
+  <p class="muted">Enter the <code>ADMIN_API_KEY</code> from the server's .env.</p>
+  <form id="loginForm" class="row">
+    <input id="adminKey" type="password" placeholder="Admin key" style="flex:1" autocomplete="off">
+    <button class="btn primary">Sign in</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>🪐 Cosmic Media</h1>
+    <nav>
+      <button data-tab="overview" class="on">Overview</button>
+      <button data-tab="files">Files</button>
+      <button data-tab="services">Services</button>
+    </nav>
+    <span style="flex:1"></span>
+    <button class="btn" id="logout">Sign out</button>
+  </header>
+  <main>
+    <!-- Overview -->
+    <section id="tab-overview">
+      <div class="card stats" id="stats"></div>
+      <div class="card"><h3 style="margin-top:0">Storage by service</h3><table id="perService"></table></div>
+      <div class="card row"><b>Image cache</b><span class="muted">Clear generated variants; they rebuild on demand.</span><span style="flex:1"></span><button class="btn" id="purgeAll">Purge all cache</button></div>
+    </section>
+
+    <!-- Files -->
+    <section id="tab-files" hidden>
+      <div class="card">
+        <div class="row" style="margin-bottom:12px">
+          <select id="fService"><option value="">All services</option></select>
+          <input id="fFolder" placeholder="Folder (e.g. avatars)" size="16">
+          <label class="row" style="gap:4px"><input type="checkbox" id="fRec" checked> subfolders</label>
+          <select id="fMime"><option value="">All types</option><option value="image/*">Images</option><option value="video/*">Video</option><option value="audio/*">Audio</option><option value="application/pdf">PDF</option><option value="text/*">Text</option><option value="application/json">JSON</option></select>
+          <input id="fSearch" placeholder="Search name…" size="16">
+          <button class="btn" id="fApply">Filter</button>
+        </div>
+        <div class="drop" id="drop">
+          <div class="row" style="justify-content:center">
+            Upload to <select id="uService"></select> folder <input id="uFolder" placeholder="optional" size="12">
+            <select id="uVis"><option value="public">public</option><option value="private">private</option></select>
+            <label class="row" style="gap:4px"><input type="checkbox" id="uCompress" checked> compress</label>
+            <input type="file" id="uFile" multiple hidden>
+            <button class="btn primary" id="uPick">Choose files</button>
+          </div>
+          <div style="margin-top:6px;font-size:12px">…or drop files here</div>
+          <div id="uProgress" class="muted" style="margin-top:6px"></div>
+        </div>
+      </div>
+      <div class="row" style="margin-bottom:8px"><span id="fCount" class="muted"></span><span style="flex:1"></span><button class="btn danger" id="bulkDel" hidden>Delete selected</button></div>
+      <div class="grid" id="fileGrid"></div>
+      <div style="text-align:center;margin:16px"><button class="btn" id="more" hidden>Load more</button></div>
+    </section>
+
+    <!-- Services -->
+    <section id="tab-services" hidden>
+      <div class="card">
+        <h3 style="margin-top:0">Create service</h3>
+        <form id="newSvc" class="row">
+          <input name="name" placeholder="Name (e.g. Log)" required>
+          <input name="slug" placeholder="slug (optional)">
+          <button class="btn primary">Create</button>
+        </form>
+        <div id="newKey"></div>
+      </div>
+      <div class="card"><table id="svcTable"></table></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg"><div id="dlgBody"></div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="dlg.close()">Close</button></div></dialog>
+<div id="toast"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtB = (n) => { n = Number(n) || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
+const fmtD = (d) => d ? new Date(d).toLocaleString() : "—";
+let KEY = ""; try { KEY = sessionStorage.getItem("cmAdmin") || ""; } catch {}
+let services = [], cursor = null, selected = new Set();
+
+function toast(msg, err) { const t = $("#toast"); t.textContent = msg; t.style.background = err ? "var(--danger)" : ""; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500); }
+
+async function api(path, opts = {}) {
+  const headers = { Authorization: "Bearer " + KEY, ...(opts.headers || {}) };
+  if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
+  const res = await fetch(path, { ...opts, headers });
+  if (res.status === 401) { logout(); throw new Error("Invalid admin key"); }
+  if (res.status === 204) return null;
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+// ---------- auth ----------
+$("#loginForm").onsubmit = async (e) => {
+  e.preventDefault(); KEY = $("#adminKey").value.trim();
+  try { await api("/admin/api/stats"); try { sessionStorage.setItem("cmAdmin", KEY); } catch {} start(); }
+  catch (err) { toast(err.message, true); }
+};
+function logout() { KEY = ""; try { sessionStorage.removeItem("cmAdmin"); } catch {} $("#app").hidden = true; $("#login").hidden = false; }
+$("#logout").onclick = logout;
+
+// ---------- tabs ----------
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => show(b.dataset.tab));
+function show(tab) {
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  ["overview", "files", "services"].forEach((t) => $("#tab-" + t).hidden = t !== tab);
+  ({ overview: loadOverview, files: () => loadFiles(true), services: loadServices })[tab]();
+}
+
+async function start() { $("#login").hidden = true; $("#app").hidden = false; await refreshServices(); show("overview"); }
+
+async function refreshServices() {
+  services = await api("/admin/api/services");
+  const opts = services.map((s) => `<option value="${esc(s.slug)}">${esc(s.name)} (${esc(s.slug)})</option>`).join("");
+  const cur = $("#fService").value;
+  $("#fService").innerHTML = `<option value="">All services</option>` + opts; $("#fService").value = cur;
+  $("#uService").innerHTML = opts || `<option value="">— create a service first —</option>`;
+}
+
+// ---------- overview ----------
+async function loadOverview() {
+  const s = await api("/admin/api/stats");
+  $("#stats").innerHTML = [["Services", s.services], ["Files", s.files], ["Stored", fmtB(s.storedBytes)], ["Original size", fmtB(s.originalBytes)], ["Saved by compression", s.savedPercent + "%"]]
+    .map(([k, v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
+  $("#perService").innerHTML = `<tr><th>Service</th><th>Slug / R2 prefix</th><th>Files</th><th>Stored</th></tr>` +
+    (s.perService.map((p) => `<tr><td>${esc(p.name)}</td><td><code>${esc(p.slug)}/</code></td><td>${p.files}</td><td>${fmtB(p.storedBytes)}</td></tr>`).join("") || `<tr><td colspan=4 class=muted>No services yet</td></tr>`);
+}
+$("#purgeAll").onclick = async () => { if (!confirm("Delete all cached image variants?")) return; const r = await api("/admin/api/cache/purge", { method: "POST", json: {} }); toast(`Removed ${r.removed} cached variants`); };
+
+// ---------- files ----------
+$("#fApply").onclick = () => loadFiles(true);
+$("#fSearch").onkeydown = (e) => { if (e.key === "Enter") loadFiles(true); };
+$("#more").onclick = () => loadFiles(false);
+
+async function loadFiles(reset) {
+  if (reset) { cursor = null; selected.clear(); $("#fileGrid").innerHTML = ""; }
+  const p = new URLSearchParams({ limit: 48 });
+  if ($("#fService").value) p.set("service", $("#fService").value);
+  if ($("#fFolder").value.trim()) { p.set("folder", $("#fFolder").value.trim()); p.set("recursive", $("#fRec").checked); }
+  if ($("#fMime").value) p.set("mime", $("#fMime").value);
+  if ($("#fSearch").value.trim()) p.set("search", $("#fSearch").value.trim());
+  if (cursor) p.set("cursor", cursor);
+  try {
+    const r = await api("/admin/api/files?" + p);
+    cursor = r.nextCursor; $("#more").hidden = !cursor;
+    r.items.forEach((f) => $("#fileGrid").appendChild(tile(f)));
+    $("#fCount").textContent = $("#fileGrid").children.length + " file(s) shown";
+    updateBulk();
+  } catch (e) { toast(e.message, true); }
+}
+
+function tile(f) {
+  const el = document.createElement("div"); el.className = "tile"; el.dataset.id = f.id;
+  const isImg = f.mime.startsWith("image/") && f.mime !== "image/svg+xml";
+  const thumb = isImg && f.url ? `<img loading="lazy" src="${esc(f.url)}?w=320&fmt=auto" alt="">` : `<div>${f.visibility === "private" ? "🔒 " : ""}${esc(f.mime)}</div>`;
+  el.innerHTML = `
+    <div class="thumb">${thumb}</div>
+    <div class="meta">
+      <div class="n" title="${esc(f.name || f.id)}"><input type="checkbox" class="sel"> ${esc(f.name || f.id)}</div>
+      <div class="muted">${esc(f.service)}/${esc(f.folder || "")}${f.folder ? "/" : ""}</div>
+      <div>${fmtB(f.storedSize)} ${f.savedPercent > 0 ? `<span class="muted">(-${f.savedPercent}%)</span>` : ""} <span class="pill ${f.visibility}">${f.visibility}</span></div>
+    </div>
+    <div class="acts"><button class="btn v">View</button><button class="btn c">Copy URL</button><button class="btn danger d">Delete</button></div>`;
+  $(".thumb", el).onclick = $(".v", el).onclick = () => viewFile(f.id);
+  $(".c", el).onclick = async () => {
+    let url = f.url; if (!url) url = (await api("/admin/api/files/" + f.id)).previewUrl;
+    await navigator.clipboard.writeText(url).catch(() => {}); toast(f.url ? "Public URL copied" : "15-minute signed URL copied");
+  };
+  $(".d", el).onclick = () => delFiles([f.id]);
+  $(".sel", el).onchange = (e) => { e.target.checked ? selected.add(f.id) : selected.delete(f.id); updateBulk(); };
+  return el;
+}
+function updateBulk() { $("#bulkDel").hidden = !selected.size; $("#bulkDel").textContent = `Delete selected (${selected.size})`; }
+$("#bulkDel").onclick = () => delFiles([...selected]);
+
+async function delFiles(ids) {
+  if (!confirm(`Permanently delete ${ids.length} file(s) from R2? This cannot be undone.`)) return;
+  try {
+    if (ids.length === 1) await api("/admin/api/files/" + ids[0], { method: "DELETE" });
+    else await api("/admin/api/files/bulk-delete", { method: "POST", json: { ids } });
+    ids.forEach((id) => { document.querySelector(`.tile[data-id="${id}"]`)?.remove(); selected.delete(id); });
+    updateBulk(); dlg.close(); toast(`Deleted ${ids.length} file(s)`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function viewFile(id) {
+  const f = await api("/admin/api/files/" + id);
+  const src = f.previewUrl;
+  let preview = `<p class="muted">No inline preview for ${esc(f.mime)}.</p>`;
+  if (f.mime.startsWith("image/")) preview = `<img src="${esc(src)}" style="max-width:100%;max-height:50vh;display:block;margin:auto">`;
+  else if (f.mime.startsWith("video/")) preview = `<video src="${esc(src)}" controls style="max-width:100%;max-height:50vh"></video>`;
+  else if (f.mime.startsWith("audio/")) preview = `<audio src="${esc(src)}" controls style="width:100%"></audio>`;
+  else if (f.mime === "application/pdf") preview = `<iframe src="${esc(src)}" style="width:100%;height:50vh;border:0"></iframe>`;
+  $("#dlgBody").innerHTML = `
+    <h3 style="margin-top:0">${esc(f.name || f.id)}</h3>${preview}
+    <table style="margin-top:12px">
+      ${[["ID", `<code>${esc(f.id)}</code>`], ["R2 key", `<code>${esc(f.key)}</code>`], ["Type", esc(f.mime)], ["Dimensions", f.width ? `${f.width}×${f.height}` : "—"],
+         ["Size", `${fmtB(f.storedSize)} stored · ${fmtB(f.originalSize)} original (${f.savedPercent}% saved)`], ["Uploaded", fmtD(f.createdAt)],
+         ["Public URL", f.url ? `<code>${esc(f.url)}</code>` : "— (private)"], ["Metadata", `<code>${esc(JSON.stringify(f.metadata))}</code>`]]
+        .map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}
+    </table>
+    <div class="row" style="margin-top:12px">
+      <a class="btn" href="${esc(src)}&download" target="_blank" rel="noopener" style="text-decoration:none">Download</a>
+      <button class="btn" id="toggleVis">Make ${f.visibility === "public" ? "private" : "public"}</button>
+      <button class="btn" id="editMeta">Edit metadata</button>
+      <span style="flex:1"></span><button class="btn danger" id="dlgDel">Delete</button>
+    </div>`;
+  $("#toggleVis").onclick = async () => { await api("/admin/api/files/" + id, { method: "PATCH", json: { visibility: f.visibility === "public" ? "private" : "public" } }); toast("Visibility updated"); dlg.close(); loadFiles(true); };
+  $("#editMeta").onclick = async () => {
+    const v = prompt("Metadata (JSON object)", JSON.stringify(f.metadata)); if (v == null) return;
+    try { await api("/admin/api/files/" + id, { method: "PATCH", json: { metadata: JSON.parse(v) } }); toast("Metadata saved"); viewFile(id); } catch (e) { toast(e.message, true); }
+  };
+  $("#dlgDel").onclick = () => delFiles([id]);
+  dlg.showModal();
+}
+
+// upload
+$("#uPick").onclick = () => $("#uFile").click();
+$("#uFile").onchange = (e) => upload([...e.target.files]);
+const drop = $("#drop");
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); upload([...e.dataTransfer.files]); };
+
+async function upload(list) {
+  const slug = $("#uService").value; if (!slug) return toast("Create a service first", true);
+  let ok = 0;
+  for (const [i, file] of list.entries()) {
+    $("#uProgress").textContent = `Uploading ${i + 1}/${list.length}: ${file.name}…`;
+    const fd = new FormData();
+    if ($("#uFolder").value.trim()) fd.append("folder", $("#uFolder").value.trim());
+    fd.append("visibility", $("#uVis").value);
+    fd.append("file", file, file.name);
+    try {
+      const f = await api(`/admin/api/services/${encodeURIComponent(slug)}/files?compress=${$("#uCompress").checked}`, { method: "POST", body: fd });
+      $("#fileGrid").prepend(tile(f)); ok++;
+    } catch (e) { toast(`${file.name}: ${e.message}`, true); }
+  }
+  $("#uProgress").textContent = `Uploaded ${ok}/${list.length}`; $("#uFile").value = "";
+}
+
+// ---------- services ----------
+$("#newSvc").onsubmit = async (e) => {
+  e.preventDefault(); const fd = new FormData(e.target);
+  try {
+    const r = await api("/admin/api/services", { method: "POST", json: { name: fd.get("name"), slug: fd.get("slug") || undefined } });
+    showKey(r.service.slug, r.apiKey); e.target.reset(); await refreshServices(); loadServices();
+  } catch (err) { toast(err.message, true); }
+};
+function showKey(slug, key) {
+  $("#newKey").innerHTML = `<div class="keybox"><b>API key for ${esc(slug)}</b> — copy it now, it won't be shown again.<br><code>${esc(key)}</code> <button class="btn" id="cpKey">Copy</button></div>`;
+  $("#cpKey").onclick = () => navigator.clipboard.writeText(key).then(() => toast("Key copied"));
+}
+
+async function loadServices() {
+  await refreshServices();
+  $("#svcTable").innerHTML = `<tr><th>Name</th><th>R2 prefix</th><th>Compression</th><th>Created</th><th></th></tr>` +
+    (services.map((s) => `<tr><td>${esc(s.name)}</td><td><code>${esc(s.slug)}/</code></td>
+      <td>${s.settings.compressImages ? `${esc(s.settings.imageFormat)} q${s.settings.quality}, max ${s.settings.maxDimension}px` : "off"}</td>
+      <td class="muted">${fmtD(s.createdAt)}</td>
+      <td><button class="btn" data-manage="${esc(s.slug)}">Manage</button></td></tr>`).join("") || `<tr><td colspan=5 class=muted>No services yet</td></tr>`);
+  document.querySelectorAll("[data-manage]").forEach((b) => b.onclick = () => manage(b.dataset.manage));
+}
+
+async function manage(slug) {
+  const s = await api("/admin/api/services/" + encodeURIComponent(slug));
+  const st = s.settings;
+  $("#dlgBody").innerHTML = `
+    <h3 style="margin-top:0">${esc(s.name)} <code>${esc(s.slug)}/</code></h3>
+    <h4>Settings</h4>
+    <form id="setForm" class="row">
+      <label>Name <input name="name" value="${esc(s.name)}"></label>
+      <label class="row" style="gap:4px"><input type="checkbox" name="compressImages" ${st.compressImages ? "checked" : ""}> Compress images</label>
+      <label>Format <select name="imageFormat">${["webp", "avif", "jpeg"].map((f) => `<option ${f === st.imageFormat ? "selected" : ""}>${f}</option>`).join("")}</select></label>
+      <label>Quality <input name="quality" type="number" min="1" max="100" value="${st.quality}" style="width:70px"></label>
+      <label>Max px <input name="maxDimension" type="number" min="64" max="8192" value="${st.maxDimension}" style="width:80px"></label>
+      <label class="row" style="gap:4px"><input type="checkbox" name="keepOriginal" ${st.keepOriginal ? "checked" : ""}> Keep original</label>
+      <label>Max upload MB <input name="maxUploadMb" type="number" min="1" value="${st.maxUploadMb ?? ""}" placeholder="default" style="width:90px"></label>
+      <label style="flex:1">Allowed types <input name="allowedMimes" value="${esc((st.allowedMimes || []).join(","))}" placeholder="any — e.g. image/*,application/pdf" style="width:100%"></label>
+      <button class="btn primary">Save settings</button>
+    </form>
+    <h4>Folders</h4>
+    ${s.folders.length ? `<table>${s.folders.map((f) => `<tr><td><code>${esc(s.slug)}/${esc(f.folder)}</code></td><td>${f.count} files</td><td>${fmtB(f.bytes)}</td></tr>`).join("")}</table>` : `<p class="muted">No files yet.</p>`}
+    <h4>API keys</h4>
+    <table>${s.keys.map((k) => `<tr><td><code>${esc(k.prefix)}…</code></td><td class="muted">created ${fmtD(k.createdAt)}<br>last used ${fmtD(k.lastUsedAt)}</td>
+      <td>${k.revokedAt ? `<span class="pill private">revoked</span>` : `<button class="btn danger" data-revoke="${esc(k.id)}">Revoke</button>`}</td></tr>`).join("")}</table>
+    <div class="row" style="margin-top:8px"><button class="btn" id="addKey">New key</button><button class="btn" id="rotKey">Rotate (revoke all + new)</button></div>
+    <div id="dlgKey"></div>
+    <h4>Danger zone</h4>
+    <div class="row"><button class="btn" id="purgeSvc">Purge image cache</button><button class="btn danger" id="delSvc">Delete service and all its files</button></div>`;
+  $("#setForm").onsubmit = async (e) => {
+    e.preventDefault(); const fd = new FormData(e.target);
+    const settings = { compressImages: fd.has("compressImages"), keepOriginal: fd.has("keepOriginal"), imageFormat: fd.get("imageFormat"),
+      quality: +fd.get("quality"), maxDimension: +fd.get("maxDimension"),
+      allowedMimes: String(fd.get("allowedMimes")).split(",").map((x) => x.trim()).filter(Boolean) };
+    if (fd.get("maxUploadMb")) settings.maxUploadMb = +fd.get("maxUploadMb");
+    try { await api("/admin/api/services/" + slug, { method: "PATCH", json: { name: fd.get("name"), settings } }); toast("Settings saved"); loadServices(); } catch (err) { toast(err.message, true); }
+  };
+  const newKey = async (revokeExisting) => {
+    const r = await api(`/admin/api/services/${slug}/keys`, { method: "POST", json: { revokeExisting } });
+    await manage(slug);
+    $("#dlgKey").innerHTML = `<div class="keybox">New key — copy it now:<br><code>${esc(r.apiKey)}</code> <button class="btn" id="cpK">Copy</button></div>`;
+    $("#cpK").onclick = () => navigator.clipboard.writeText(r.apiKey).then(() => toast("Key copied"));
+  };
+  $("#addKey").onclick = () => newKey(false);
+  $("#rotKey").onclick = () => confirm("Revoke all existing keys for this service? Apps using them will stop working.") && newKey(true);
+  document.querySelectorAll("[data-revoke]").forEach((b) => b.onclick = async () => {
+    if (!confirm("Revoke this key? Apps using it will stop working.")) return;
+    await api("/admin/api/keys/" + b.dataset.revoke, { method: "DELETE" }); toast("Key revoked"); manage(slug);
+  });
+  $("#purgeSvc").onclick = async () => { const r = await api("/admin/api/cache/purge", { method: "POST", json: { service: slug } }); toast(`Removed ${r.removed} cached variants`); };
+  $("#delSvc").onclick = async () => {
+    const typed = prompt(`This permanently deletes the service, its keys, and EVERY file under ${slug}/ in R2.\nType "${slug}" to confirm:`);
+    if (typed !== slug) return;
+    try { const r = await api(`/admin/api/services/${slug}?confirm=${encodeURIComponent(slug)}`, { method: "DELETE" }); toast(`Deleted ${slug} (${r.objectsRemoved} objects)`); dlg.close(); loadServices(); }
+    catch (err) { toast(err.message, true); }
+  };
+  if (!dlg.open) dlg.showModal();
+}
+
+if (KEY) api("/admin/api/stats").then(start).catch(() => {});
+</script>
+</body>
+</html>
