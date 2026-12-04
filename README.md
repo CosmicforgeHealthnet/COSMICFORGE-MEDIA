@@ -98,3 +98,11 @@ const thumb = CosmicMedia.imageUrl(f.url!, { w: 200, h: 200, fmt: "auto" });
 ## Production notes
 - Put Cloudflare (proxied DNS) in front of the service. Public responses are `immutable`, so the CDN absorbs repeat traffic.
 - Variants are cached at `<service>/_cache/<id>/…`. Add an R2 lifecycle rule for those (e.g. expire after 30 days) to trim stale variants.
+
+## Deploying (VPS)
+```bash
+cp .env deploy/.env.prod   # only R2_* lines are used; file is git-ignored
+scripts/deploy.sh 173.249.30.55 media.cosmicforgetech.com
+```
+Creates `/opt/cosmicforge-media` (compose project `cfmedia`: app on `127.0.0.1:18200` + its own Postgres). Admin key and other secrets are generated on the server in `/opt/cosmicforge-media/.env`. nginx template: `deploy/nginx/media.conf.template`.
+Rollback: `cd /opt/cosmicforge-media/app && docker compose -p cfmedia -f docker-compose.prod.yml down`.

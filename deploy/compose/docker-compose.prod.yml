@@ -1,0 +1,46 @@
+# Production/pilot stack: app + its own Postgres. Real Cloudflare R2 only (no MinIO).
+# Run from the deploy dir:  docker compose -p cfmedia -f docker-compose.prod.yml up -d --build
+name: cfmedia
+services:
+  postgres:
+    image: postgres:16
+    container_name: cfmedia-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cfmedia
+      POSTGRES_DB: cfmedia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cfmedia -d cfmedia"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+    networks: [internal]
+
+  app:
+    build: { context: ., dockerfile: Dockerfile }
+    container_name: cfmedia-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://cfmedia:${POSTGRES_PASSWORD}@postgres:5432/cfmedia
+      PORT: "8080"
+      NODE_ENV: production
+    ports: ["127.0.0.1:${APP_HOST_PORT:-18200}:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 512m
+    networks: [internal, default]
+
+volumes:
+  pgdata: {}
+networks:
+  internal: { internal: true }
