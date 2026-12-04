@@ -1,0 +1,142 @@
+// cfmedia-export: one-shot export of KarryGo media-file-service bytes for CF Media.
+//
+// Built INSIDE the media-file-service module with `go build -overlay` (never committed there), so it reads
+// with the service's own Firebase client and decrypting private storage. For every live object it:
+//   1. downloads the bytes (private objects are decrypted with the OLD key ring),
+//   2. verifies size + SHA-256 against the database row,
+//   3. re-seals non-public bytes with CF Media's NEW key ring (same AES-256-GCM format, AAD = storage key),
+//   4. writes only the sealed blob (profile photos, which are public, are written as-is).
+// Plaintext of a private file never touches disk. Nothing in the source is modified or deleted.
+//
+// Env: MEDIA_FILE_DATABASE_URL, MEDIA_FILE_FIREBASE_BUCKET, MEDIA_FILE_FIREBASE_CREDENTIALS_JSON|_FILE,
+//      MEDIA_FILE_PRIVATE_ENCRYPTION_KEYS (old), CFMEDIA_ENCRYPTION_KEYS (new), EXPORT_DIR, DRY_RUN=true|false
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	uploadclients "cosmicforge/logistics/services/media-file-service/internal/features/uploads/clients"
+)
+
+type entry struct {
+	Kind     string `json:"kind"` // asset | object
+	ID       string `json:"id"`
+	Key      string `json:"key"` // storage_path / storage_object_key (unchanged in CF Media, under karrygo/)
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
+	Sealed   bool   `json:"sealed"`
+	Blob     string `json:"blob,omitempty"`
+	Status   string `json:"status"` // OK | MISSING | SIZE_MISMATCH | CHECKSUM_MISMATCH | READ_ERROR
+	Detail   string `json:"detail,omitempty"`
+}
+
+// sink captures what EncryptingPrivateStorage would write, so sealing reuses the service's own code.
+type sink struct{ dir string; last string; dry bool }
+
+func (s *sink) Put(_ context.Context, key, _ string, content []byte) error {
+	sum := sha256.Sum256([]byte(key))
+	s.last = hex.EncodeToString(sum[:]) + ".blob"
+	if s.dry { return nil }
+	return os.WriteFile(filepath.Join(s.dir, s.last), content, 0o600)
+}
+func (s *sink) Get(context.Context, string) ([]byte, error)  { return nil, uploadclients.ErrObjectMissing }
+func (s *sink) Stat(context.Context, string) (int64, error)  { return 0, uploadclients.ErrObjectMissing }
+func (s *sink) Delete(context.Context, string) error         { return nil }
+func (s *sink) Check(context.Context) error                  { return nil }
+
+func must(err error, what string) { if err != nil { fmt.Fprintf(os.Stderr, "%s: %v\n", what, err); os.Exit(1) } }
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	dry := os.Getenv("DRY_RUN") != "false"
+	dir := os.Getenv("EXPORT_DIR")
+	if dir == "" { dir = "/export" }
+	must(os.MkdirAll(dir, 0o700), "export dir")
+
+	db, err := pgxpool.New(ctx, os.Getenv("MEDIA_FILE_DATABASE_URL"))
+	must(err, "database")
+	defer db.Close()
+	fb, err := uploadclients.NewFirebaseStorageClient(ctx, uploadclients.FirebaseStorageOptions{
+		BucketName: os.Getenv("MEDIA_FILE_FIREBASE_BUCKET"), CredentialsFile: os.Getenv("MEDIA_FILE_FIREBASE_CREDENTIALS_FILE"),
+		CredentialsJSON: os.Getenv("MEDIA_FILE_FIREBASE_CREDENTIALS_JSON")})
+	must(err, "firebase")
+	oldKeys, err := uploadclients.ParseEncryptionKeys(os.Getenv("MEDIA_FILE_PRIVATE_ENCRYPTION_KEYS"))
+	must(err, "old keys")
+	newKeys, err := uploadclients.ParseEncryptionKeys(os.Getenv("CFMEDIA_ENCRYPTION_KEYS"))
+	must(err, "new keys")
+	if len(newKeys) == 0 { must(fmt.Errorf("CFMEDIA_ENCRYPTION_KEYS is empty"), "new keys") }
+	oldPrivate, err := uploadclients.NewEncryptingPrivateStorage(uploadclients.NewBucketPrivateStorage(fb, os.Getenv("MEDIA_FILE_FIREBASE_BUCKET")), oldKeys, nil)
+	must(err, "old private storage")
+	out := &sink{dir: dir, dry: dry}
+	sealer, err := uploadclients.NewEncryptingPrivateStorage(out, newKeys, nil)
+	must(err, "sealer")
+
+	var manifest []entry
+	check := func(e *entry, content []byte) bool {
+		sum := sha256.Sum256(content)
+		switch {
+		case int64(len(content)) != e.Size: e.Status, e.Detail = "SIZE_MISMATCH", fmt.Sprintf("got %d", len(content)); return false
+		case !strings.EqualFold(hex.EncodeToString(sum[:]), e.SHA256): e.Status = "CHECKSUM_MISMATCH"; return false
+		}
+		return true
+	}
+
+	rows, err := db.Query(ctx, `SELECT id::text, purpose, storage_path, size_bytes, checksum_sha256 FROM media_assets WHERE deleted_at IS NULL ORDER BY created_at`)
+	must(err, "assets query")
+	type asset struct{ id, purpose, path, sha string; size int64 }
+	var assets []asset
+	for rows.Next() { var a asset; must(rows.Scan(&a.id, &a.purpose, &a.path, &a.size, &a.sha), "scan asset"); assets = append(assets, a) }
+	rows.Close()
+	for _, a := range assets {
+		e := entry{Kind: "asset", ID: a.id, Key: a.path, Size: a.size, SHA256: a.sha}
+		r, err := fb.Download(ctx, a.path)
+		if err != nil { e.Status = "MISSING"; if !strings.Contains(err.Error(), "not found") { e.Status = "READ_ERROR" }; manifest = append(manifest, e); continue }
+		content, err := io.ReadAll(r); r.Close()
+		if err != nil { e.Status = "READ_ERROR"; manifest = append(manifest, e); continue }
+		if check(&e, content) {
+			if a.purpose == "profile_photo" {
+				must(out.Put(ctx, a.path, "", content), "write public blob")
+			} else {
+				e.Sealed = true
+				must(sealer.Put(ctx, a.path, "", content), "seal asset")
+			}
+			e.Blob, e.Status = out.last, "OK"
+		}
+		manifest = append(manifest, e)
+	}
+
+	rows, err = db.Query(ctx, `SELECT id, storage_object_key, size_bytes, checksum_sha256 FROM media_objects
+		WHERE upload_status = 'COMPLETED' AND deletion_state = 'ACTIVE' AND safety_status <> 'QUARANTINED' ORDER BY created_at`)
+	must(err, "objects query")
+	type obj struct{ id, key, sha string; size int64 }
+	var objects []obj
+	for rows.Next() { var o obj; must(rows.Scan(&o.id, &o.key, &o.size, &o.sha), "scan object"); objects = append(objects, o) }
+	rows.Close()
+	for _, o := range objects {
+		e := entry{Kind: "object", ID: o.id, Key: o.key, Size: o.size, SHA256: o.sha, Sealed: true}
+		content, err := oldPrivate.Get(ctx, o.key)
+		if err != nil { e.Status = "MISSING"; if err != uploadclients.ErrObjectMissing { e.Status, e.Detail = "READ_ERROR", "decrypt or download failed" }; manifest = append(manifest, e); continue }
+		if check(&e, content) { must(sealer.Put(ctx, o.key, "", content), "seal object"); e.Blob, e.Status = out.last, "OK" }
+		manifest = append(manifest, e)
+	}
+
+	counts := map[string]int{}
+	for _, e := range manifest { counts[e.Kind+":"+e.Status]++ }
+	summary := map[string]any{"dryRun": dry, "generatedAt": time.Now().UTC().Format(time.RFC3339), "counts": counts, "newActiveKey": sealer.ActiveKeyID(), "entries": manifest}
+	b, _ := json.MarshalIndent(summary, "", "  ")
+	if !dry { must(os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o600), "manifest") }
+	fmt.Printf("dryRun=%v counts=%v\n", dry, counts)
+	for _, e := range manifest { if e.Status != "OK" { fmt.Printf("  %s %s %s %s\n", e.Kind, e.ID, e.Status, e.Detail) } }
+}
