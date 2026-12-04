@@ -13,5 +13,6 @@ RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY drizzle ./drizzle
 COPY public ./public
+COPY compat ./compat
 EXPOSE 8080
 CMD ["sh", "-c", "node dist/scripts/migrate.js && node dist/src/index.js"]

@@ -8,6 +8,7 @@ import { config } from "./config.js";
 import { fileRoutes } from "./routes/files.js";
 import { mediaRoutes } from "./routes/media.js";
 import { adminRoutes } from "./routes/admin.js";
+import { loadKarrygoConfig } from "./compat/karrygo/config.js";
 
 export async function buildApp() {
   const c = config();
@@ -35,5 +36,11 @@ export async function buildApp() {
   await app.register(fileRoutes);
   await app.register(mediaRoutes);
   await app.register(adminRoutes);
+  // KarryGo compatibility layer (same paths/contract as the old media-file-service).
+  if (loadKarrygoConfig().enabled) {
+    const { karrygoLegacyRoutes } = await import("./compat/karrygo/legacy.js");
+    await app.register(karrygoLegacyRoutes);
+    app.get("/ready", async () => ({ ok: true }));
+  }
   return app;
 }
