@@ -30,7 +30,7 @@ export function newEnvelope(a: {
   if (a.aggregateVersion < 1) throw new Error("events: aggregate version must be positive");
   if (!a.organizationId) throw new Error("events: organization id is required");
   return {
-    eventId: `evt_${randomUUID().replace(/-/g, "")}`,
+    eventId: `mevt_${randomUUID().replace(/-/g, "")}`,
     eventType: a.eventType, schemaVersion: a.schemaVersion ?? 1,
     aggregateType: AGGREGATE_MEDIA_OBJECT, aggregateId: a.aggregateId, aggregateVersion: a.aggregateVersion,
     organizationId: a.organizationId, correlationId: a.correlationId,

@@ -40,6 +40,8 @@ export async function buildApp() {
   if (loadKarrygoConfig().enabled) {
     const { karrygoLegacyRoutes } = await import("./compat/karrygo/legacy.js");
     await app.register(karrygoLegacyRoutes);
+    const { karrygoPrivateRoutes } = await import("./compat/karrygo/private.js");
+    await app.register(karrygoPrivateRoutes);
     app.get("/ready", async () => ({ ok: true }));
   }
   return app;

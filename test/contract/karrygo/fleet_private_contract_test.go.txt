@@ -1,0 +1,67 @@
+package platformclients
+
+// CF Media contract test: fleet-partner's REAL media client against CF Media's KarryGo compat layer.
+// Injected with `go test -overlay` — never written into the KarryGo repository.
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"image"
+	"image/png"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestCFMediaPrivateContract(t *testing.T) {
+	base := os.Getenv("CFMEDIA_BASE")
+	if base == "" { t.Skip("CFMEDIA_BASE not set") }
+	ctx := context.Background()
+	c := NewMediaFileClient(Options{BaseURL: base, Secret: []byte(os.Getenv("CFMEDIA_FLEET_SECRET")), Timeout: 20 * time.Second})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 4)))
+	content := buf.Bytes()
+	sum := sha256.Sum256(content)
+	org := "org_cfmedia_test"
+	meta := CallMeta{OrganizationID: org, RequestID: "req-1", CorrelationID: "corr-1", IdempotencyKey: "idem-" + time.Now().Format("150405.000000")}
+
+	grant, err := c.AuthorizeUpload(ctx, meta, MediaUploadRequest{OwnerType: "COMPANY", OwnerReference: org, DocumentCategory: "VEHICLE",
+		UploadPurpose: "VEHICLE_DOCUMENT", AllowedMIMETypes: []string{"application/pdf", "image/png"}, MaxSizeBytes: 1 << 20})
+	if err != nil { t.Fatalf("authorize: %v", err) }
+	if grant.UploadToken == "" || grant.MediaObjectID == "" || grant.Replayed { t.Fatalf("grant: %+v", grant) }
+	again, err := c.AuthorizeUpload(ctx, meta, MediaUploadRequest{OwnerType: "COMPANY", OwnerReference: org, DocumentCategory: "VEHICLE",
+		UploadPurpose: "VEHICLE_DOCUMENT", AllowedMIMETypes: []string{"application/pdf", "image/png"}, MaxSizeBytes: 1 << 20})
+	if err != nil || !again.Replayed || again.MediaObjectID != grant.MediaObjectID { t.Fatalf("idempotent replay: %v %+v", err, again) }
+
+	state, err := c.CompleteUpload(ctx, meta, again, "image/png", hex.EncodeToString(sum[:]), content)
+	if err != nil { t.Fatalf("complete: %v", err) }
+	if state.UploadStatus != "COMPLETED" || state.SafetyStatus != "SAFE" || state.DetectedMIME != "image/png" || state.SignatureValidation != "PASSED" {
+		t.Fatalf("state after upload: %+v", state)
+	}
+	if _, err = c.CompleteUpload(ctx, meta, again, "image/png", hex.EncodeToString(sum[:]), content); err == nil { t.Fatalf("grant reused") }
+
+	read, err := c.ReadObject(ctx, meta, grant.MediaObjectID)
+	if err != nil || read.MediaObjectID != grant.MediaObjectID || read.OrganizationID != org { t.Fatalf("read: %v %+v", err, read) }
+	if _, err = c.ReadObject(ctx, CallMeta{OrganizationID: "org_other"}, grant.MediaObjectID); err == nil { t.Fatalf("cross-tenant read allowed") }
+
+	dl, err := c.AuthorizeDownload(ctx, meta, grant.MediaObjectID)
+	if err != nil || dl.Token == "" { t.Fatalf("download grant: %v", err) }
+	got, err := c.ReadContent(ctx, meta, dl, 1<<20)
+	if err != nil || !bytes.Equal(got, content) { t.Fatalf("content: %v len=%d", err, len(got)) }
+
+	hold := true
+	if st, err := c.SetRetention(ctx, meta, grant.MediaObjectID, "LEGAL", nil, &hold); err != nil || !st.LegalHold || st.RetentionClass != "LEGAL" { t.Fatalf("hold: %v %+v", err, st) }
+	meta.IdempotencyKey += "-del1"
+	out, err := c.RequestDeletion(ctx, meta, grant.MediaObjectID, "test")
+	if err != nil || out.Status != "BLOCKED" || out.BlockReason != "LEGAL_HOLD" { t.Fatalf("held deletion: %v %+v", err, out) }
+	hold = false
+	if _, err = c.SetRetention(ctx, meta, grant.MediaObjectID, "", nil, &hold); err != nil { t.Fatalf("release: %v", err) }
+	meta.IdempotencyKey += "-del2"
+	out, err = c.RequestDeletion(ctx, meta, grant.MediaObjectID, "test")
+	if err != nil || out.Status != "COMPLETED" { t.Fatalf("deletion: %v %+v", err, out) }
+	ds, err := c.ReadDeletionState(ctx, meta, grant.MediaObjectID)
+	if err != nil || ds.DeletionState != "DELETED" { t.Fatalf("deletion state: %v %+v", err, ds) }
+	if _, err = c.AuthorizeDownload(ctx, meta, grant.MediaObjectID); err == nil { t.Fatalf("deleted object downloadable") }
+	t.Logf("object %s: authorize→replay→upload(SAFE)→read→tenant isolation→download→legal hold blocks delete→delete OK", grant.MediaObjectID)
+}
