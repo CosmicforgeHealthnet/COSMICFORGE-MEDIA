@@ -8,6 +8,51 @@ A media service any of your apps can plug into. It uploads, compresses, stores (
 - **On-the-fly image transforms** through URL params, with variants cached in R2.
 - **Private files** through HMAC-signed, expiring URLs.
 
+Live (pilot): **https://media.cosmicforgetech.com** · Admin: **https://media.cosmicforgetech.com/admin**
+
+## How apps use CF Media (plain-language workflow)
+
+Think of CF Media as a **shared, secure warehouse for files**. Each app has its own locked section, and only someone holding that app's key can get into it.
+
+### 1. Getting access (one time)
+- An admin opens the CF Media admin page and **registers the app**, for example "Karryam".
+- CF Media gives that app a **secret key**, like a key card. It is shown only once.
+- The key goes in the app's **backend server settings only**. It never goes into a mobile app or website, where users could find it.
+
+### 2. Storing a file
+1. A user takes an action in the app, such as a driver uploading their photo.
+2. The file goes to **the app's own server** first.
+3. The app's server sends it to CF Media along with its key, saying "store this in the `drivers` folder."
+4. CF Media checks the key, checks what kind of file it really is, shrinks images, and stores the file safely in the cloud (R2).
+5. CF Media sends back a **receipt**: a file ID and, for public files, a link.
+6. The app saves that **file ID** in its own database, next to the driver's record.
+
+> The app keeps the receipt. CF Media keeps the file.
+
+### 3. Showing a file
+- **Public files** (food photos, shop images, avatars): the app uses the link directly in its pages. To get a different size, it adds it to the link, e.g. `…?w=300` for a small thumbnail. CF Media resizes it on the fly.
+- **Private files** (licences, signatures, receipts): there's no permanent link. When an allowed user needs to see one, the app's server asks CF Media for a **temporary link** that stops working after a few minutes, then hands that to the user. A copied link soon becomes useless.
+
+### 4. Deleting a file
+The app's server tells CF Media "delete file X." CF Media removes the original and every resized copy.
+
+### Internal vs external apps
+
+| | **Internal** (Karryam, HealthNet, CF Meet…) | **External** (partners, outside customers) |
+|---|---|---|
+| How they get access | Platform team registers them | Same: they get their own registered section and key |
+| What they can see | Only their own files | Only their own files; never anyone else's |
+| How they connect | Same steps as above, from their backend | Same steps. Today that means a backend talking to `https://media.cosmicforgetech.com` |
+| What's not ready yet | — | Sign-up, usage limits and billing for outsiders. The PRD lists these as later, so for now each one is onboarded by hand like an internal app. |
+
+### The rules
+1. **One app, one key, one section.** Apps can never reach each other's files.
+2. **Keys stay on servers.** Phones and browsers only ever get temporary links.
+3. **Apps keep the file ID, not the file.** Links can change; the ID doesn't.
+4. **Sensitive data waits** (medical records, IDs, KYC documents) until the pilot gets encryption and virus scanning.
+
+The technical details for each step are in [API](#api) and [SDK](#sdk-sdk) below.
+
 ## Run locally
 
 ```bash
