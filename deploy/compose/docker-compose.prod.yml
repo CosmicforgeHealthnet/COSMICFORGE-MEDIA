@@ -19,6 +19,20 @@ services:
     mem_limit: 512m
     networks: [internal]
 
+  scanner:
+    image: clamav/clamav:stable
+    container_name: cfmedia-scanner
+    restart: unless-stopped
+    volumes: [clamav:/var/lib/clamav]
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "echo PING | nc -w 3 127.0.0.1 3310 | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 300s
+    networks: [internal, default]   # default = egress for signature updates; no published ports
+
   app:
     build: { context: ., dockerfile: Dockerfile }
     container_name: cfmedia-app
@@ -42,5 +56,6 @@ services:
 
 volumes:
   pgdata: {}
+  clamav: {}
 networks:
   internal: { internal: true }
