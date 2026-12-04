@@ -33,7 +33,7 @@ if ! "${SSH[@]}" "test -f $DIR/.env"; then
   } >> .env && chmod 600 .env"
   echo "Created $DIR/.env (secrets generated on server)."
 fi
-"${SSH[@]}" "ln -sf $DIR/.env $DIR/app/.env && cd $DIR/app && docker compose -p cfmedia --env-file .env -f docker-compose.prod.yml up -d --build 2>&1 | tail -5"
+"${SSH[@]}" "ln -sf $DIR/.env $DIR/app/.env && cd $DIR/app && docker compose -p cfmedia --env-file .env -f docker-compose.prod.yml \$( [ -f $DIR/docker-compose.override.yml ] && echo -f $DIR/docker-compose.override.yml ) up -d --build 2>&1 | tail -5"
 
 echo -n "Waiting for health"
 for i in $(seq 40); do
