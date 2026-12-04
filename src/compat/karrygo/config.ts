@@ -58,7 +58,7 @@ const policySchema = z.object({
   MEDIA_FILE_REQUIRE_SAFE_FOR_DOWNLOAD: b.default(false),
   MEDIA_FILE_DEFAULT_RETENTION_SECONDS: z.coerce.number().int().min(0).default(0),
   MEDIA_FILE_DATA_EXPORT_MAX_BYTES: z.coerce.number().int().default(20 * 1024 * 1024),
-  MEDIA_FILE_WORKERS_ENABLED: b.default(true),
+  MEDIA_FILE_WORKERS_ENABLED: b.default(false),
   MEDIA_FILE_WORKER_INTERVAL_SECONDS: z.coerce.number().int().positive().default(60),
   MEDIA_FILE_WORKER_LEASE_SECONDS: z.coerce.number().int().positive().default(120),
   MEDIA_FILE_WORKER_BATCH_SIZE: z.coerce.number().int().positive().default(100),
