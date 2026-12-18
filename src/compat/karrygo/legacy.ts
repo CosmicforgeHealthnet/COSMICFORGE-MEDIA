@@ -315,9 +315,13 @@ export async function karrygoLegacyRoutes(app: FastifyInstance) {
     legacySecurityHeaders(reply);
     const caller = req.karrygoCaller!;
     const a = await legacyAsset(req.params.id);
-    if (a.owner_service !== caller.service || (caller.partnerId && a.owner_id !== caller.partnerId)) {
+    // A configured document reviewer (Verification) may read onboarding
+    // documents it is asked to review; nothing else, and never write.
+    const reviewer = !caller.partnerId && kcfg.documentReviewers.has(caller.service) && a.purpose === "document_file";
+    if (!reviewer && (a.owner_service !== caller.service || (caller.partnerId && a.owner_id !== caller.partnerId))) {
       throw E.forbidden("You do not have access to this file.");
     }
+    if (reviewer) req.log.info({ event: "document_review_read", asset: a.id, reviewer: caller.service, owner: a.owner_service }, "document review read");
     return serveLegacy(req, reply, a);
   }));
 

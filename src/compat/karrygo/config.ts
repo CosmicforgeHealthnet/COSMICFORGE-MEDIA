@@ -15,6 +15,10 @@ const schema = z.object({
   MEDIA_FILE_SERVICE_SECRETS: z.string().default(""),
   MEDIA_FILE_PRIVATE_API_ENABLED: b.default(false),
   MEDIA_FILE_PRIVATE_ALLOWED_CALLERS: z.string().default("fleet-partner-service"),
+  // Services that review onboarding documents (driver licences, IDs, vehicle
+  // and business papers) uploaded by other services. Read-only, document_file
+  // purpose only. Empty (the default) keeps owner-only access.
+  MEDIA_FILE_DOCUMENT_REVIEWERS: z.string().default(""),
   MEDIA_FILE_DOWNLOAD_SIGNING_SECRET: z.string().default(""),
   CFMEDIA_ENCRYPTION_KEYS: z.string().default(""),
   CFMEDIA_SCANNER_ADDRESS: z.string().default(""), // host:port of clamd
@@ -43,6 +47,7 @@ export function loadKarrygoConfig(env = process.env) {
     serviceSecrets: parseSecrets(c.MEDIA_FILE_SERVICE_SECRETS),
     privateApiEnabled: c.MEDIA_FILE_PRIVATE_API_ENABLED,
     privateAllowedCallers: new Set(c.MEDIA_FILE_PRIVATE_ALLOWED_CALLERS.split(",").map((s) => s.trim()).filter(Boolean)),
+    documentReviewers: new Set(c.MEDIA_FILE_DOCUMENT_REVIEWERS.split(",").map((s) => s.trim()).filter(Boolean)),
     downloadSigningSecret: c.MEDIA_FILE_DOWNLOAD_SIGNING_SECRET,
     encryptionKeys: parseEncryptionKeys(c.CFMEDIA_ENCRYPTION_KEYS),
     scanner: scanHost && scanPort ? { host: scanHost, port: Number(scanPort), timeoutMs: c.CFMEDIA_SCANNER_TIMEOUT_SECONDS * 1000 } : undefined,
