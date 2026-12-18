@@ -392,17 +392,30 @@ export async function history(caller: Caller, id: string) {
   return repo.listHistory(ksql, id);
 }
 
+// Onboarding/compliance documents a configured reviewer (Verification) may
+// open for HQ review, whoever uploaded them. Never evidence or personal media.
+const REVIEWABLE_PURPOSES = new Set(["COMPANY_DOCUMENT", "BRANCH_DOCUMENT", "PROVIDER_DOCUMENT", "VEHICLE_DOCUMENT", "INSURANCE_DOCUMENT", "COMPLIANCE_DOCUMENT"]);
+
+async function reviewableObject(id: string) {
+  const o = await mapNotFound(repo.getObject(ksql, id));
+  if (!REVIEWABLE_PURPOSES.has(o.uploadPurpose)) throw err.notFound();
+  return loadBindings(o);
+}
+
 export async function authorizeDownload(caller: Caller, id: string) {
   if (!kcfg.downloadSigningSecret) throw err.notDownloadable();
-  const o = await getObject(caller, id);
+  const reviewer = kcfg.documentReviewers.has(caller.service);
+  const o = reviewer ? await reviewableObject(id) : await getObject(caller, id);
   if (!M.downloadable(o)) throw err.notDownloadable();
   const now = new Date();
   if (M.accessExpired(o, now)) throw err.notDownloadable();
   if (M.requiresSafeVerdict(o.uploadPurpose, policy.requireSafeForDownload) && !M.safetyConfirmed(o)) throw err.notDownloadable();
   let expiresAt = new Date(now.getTime() + policy.downloadTtlMs);
   if (o.uploadPurpose === "DATA_EXPORT" && o.retentionUntil && o.retentionUntil < expiresAt) expiresAt = o.retentionUntil;
-  const token = signDownloadToken(o.id, caller.service, expiresAt);
-  await repo.audit(ksql, { organizationId: o.organizationId, actorType: "SERVICE", actorId: caller.service, action: "media.download.authorized",
+  // The token is bound to the object and its owner; a reviewer's read is
+  // recorded under the reviewer's name.
+  const token = signDownloadToken(o.id, reviewer ? o.ownerService : caller.service, expiresAt);
+  await repo.audit(ksql, { organizationId: o.organizationId, actorType: "SERVICE", actorId: caller.service, action: reviewer ? "media.download.authorized.review" : "media.download.authorized",
     resourceId: o.id, newValues: { expiresAt: fmt(expiresAt), safetyStatus: o.safetyStatus }, requestId: caller.requestId, correlationId: caller.correlationId });
   return { mediaObjectId: o.id, token, path: uploadPathFor(o.id), expiresAt, contentType: o.detectedMime, sizeBytes: o.sizeBytes };
 }
